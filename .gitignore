@@ -1,0 +1,20 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+build/
+dist/
+.env
+*.db
+*.pem
+.idea/
+.vscode/
+# Lab 3: generated secrets (scripts/init_secrets.py)
+k8s/secrets/secrets.env
+k8s/secrets/*.pem
+.env.*
+!.env.example

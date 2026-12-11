@@ -1,0 +1,12 @@
+# ClusterIP: stable virtual IP + DNS name `notification-service` (inside the namespace) in front of all notification-service pods.
+# Other services call http://notification-service:8000 - never localhost or a pod IP.
+apiVersion: v1
+kind: Service
+metadata:
+  name: notification-service
+  labels: {app: notification-service}
+spec:
+  type: ClusterIP
+  selector: {app: notification-service}
+  ports:
+    - {name: http, port: 8000, targetPort: http}

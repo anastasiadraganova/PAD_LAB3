@@ -1,0 +1,13 @@
+# Web site. nginx inside the pod proxies /api to the gateway Service.
+# NodePort: reachable from the host at http://localhost:30080 (Docker Desktop)
+# or via `minikube service -n foodhub frontend --url`.
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  labels: {app: frontend}
+spec:
+  type: NodePort
+  selector: {app: frontend}
+  ports:
+    - {name: http, port: 80, targetPort: http, nodePort: 30080}

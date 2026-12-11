@@ -1,0 +1,46 @@
+// Internal synchronous contract between order-service (client) and restaurant-service (server).
+// Regenerate Python stubs:  python scripts/gen_proto.py
+syntax = "proto3";
+
+package foodhub.restaurant.v1;
+
+service KitchenReservation {
+  // Atomically reserves portions of several menu items for an order. All-or-nothing. Idempotent by order_id.
+  rpc ReserveItems(ReserveItemsRequest) returns (ReservationReply);
+  // Payment succeeded: the kitchen accepts the order. Idempotent.
+  rpc ConfirmReservation(ReservationRef) returns (ReservationReply);
+  // Order cancelled / payment failed: portions go back to stock. Idempotent.
+  rpc ReleaseItems(ReservationRef) returns (ReservationReply);
+}
+
+message ItemRequest {
+  string menu_item_id = 1;
+  int32 quantity = 2;
+}
+
+message ReserveItemsRequest {
+  string order_id = 1;
+  string restaurant_id = 2;
+  repeated ItemRequest items = 3;
+}
+
+message ReservationRef {
+  string order_id = 1;
+}
+
+message ReservedLine {
+  string menu_item_id = 1;
+  string name = 2;
+  int32 quantity = 3;
+  string unit_price = 4;  // decimal as string
+}
+
+message ReservationReply {
+  string order_id = 1;
+  string restaurant_id = 2;
+  string restaurant_name = 3;
+  repeated ReservedLine lines = 4;
+  string subtotal = 5;
+  string status = 6;            // reserved | confirmed | released
+  int32 prep_time_minutes = 7;
+}

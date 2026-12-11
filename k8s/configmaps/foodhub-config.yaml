@@ -1,0 +1,114 @@
+# Configuration that does not change between images (12-factor: config in the environment).
+# Changing a value: edit, `kubectl apply -k k8s`, then `kubectl -n foodhub rollout restart deployment`.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: foodhub-config
+data:
+  LOG_LEVEL: "INFO"
+  ENVIRONMENT: "k8s"
+  JWKS_URL: "http://auth-service:8000/api/auth/.well-known/jwks.json"
+  RABBITMQ_HOST: "rabbitmq"
+  RABBITMQ_PORT: "5672"
+  DB_PORT: "5432"
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: auth-service-config
+data:
+  DB_HOST: "auth-db"
+  DB_NAME: "auth"
+  DB_USER: "auth"
+  ACCESS_TOKEN_TTL_SECONDS: "900"
+  JWT_PRIVATE_KEY_PATH: "/data/keys/jwt_private.pem"
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: user-service-config
+data:
+  DB_HOST: "user-db"
+  DB_NAME: "users"
+  DB_USER: "users"
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: restaurant-service-config
+data:
+  DB_HOST: "restaurant-db"
+  DB_NAME: "restaurant"
+  DB_USER: "restaurant"
+  GRPC_PORT: "50051"
+  SEED_DEMO_DATA: "true"
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: order-service-config
+data:
+  DB_HOST: "order-db"
+  DB_NAME: "orders"
+  DB_USER: "orders"
+  RESTAURANT_GRPC_TARGET: "restaurant-service:50051"
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: payment-service-config
+data:
+  DB_HOST: "payment-db"
+  DB_NAME: "payment"
+  DB_USER: "payment"
+  DECLINE_ABOVE_AMOUNT: "3000"
+  PROVIDER_LATENCY_MS: "500"
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: delivery-service-config
+data:
+  DB_HOST: "delivery-db"
+  DB_NAME: "delivery"
+  DB_USER: "delivery"
+  SEED_COURIERS: "true"
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: notification-service-config
+data:
+  MONGO_HOST: "notification-db"
+  MONGO_PORT: "27017"
+  MONGO_DB: "notifications"
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-config
+data:
+  # Upstream URLs are Kubernetes Service DNS names.
+  AUTH_SERVICE_URL: "http://auth-service:8000"
+  USER_SERVICE_URL: "http://user-service:8000"
+  RESTAURANT_SERVICE_URL: "http://restaurant-service:8000"
+  ORDER_SERVICE_URL: "http://order-service:8000"
+  PAYMENT_SERVICE_URL: "http://payment-service:8000"
+  NOTIFICATION_SERVICE_URL: "http://notification-service:8000"
+  DELIVERY_SERVICE_URL: "http://delivery-service:8000"
+  REDIS_URL: "redis://redis:6379/0"
+  UPSTREAM_TIMEOUT_SECONDS: "5"
+  # A Service balances TCP connections, not requests. Without keep-alive every request opens a new
+  # connection, so requests spread over all replicas of a scaled Deployment (costs <1 ms in-cluster).
+  UPSTREAM_KEEPALIVE_CONNECTIONS: "0"
+  RATE_LIMIT_PER_MINUTE: "300"
+  LOGIN_RATE_LIMIT_PER_MINUTE: "20"
+  CORS_ORIGINS: "http://localhost:30080,http://127.0.0.1:30080"

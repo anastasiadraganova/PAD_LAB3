@@ -1,0 +1,4 @@
+# Build context is frontend/: only nginx.conf and public/ are needed.
+*
+!nginx.conf
+!public/

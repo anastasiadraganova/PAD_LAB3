@@ -1,0 +1,57 @@
+# Entry point of the Kubernetes deployment:
+#   kubectl apply -k k8s/
+# Kustomize is built into kubectl. It is used instead of `kubectl apply -f k8s/` for two reasons:
+#   * it creates the Namespace first and puts every object into it;
+#   * it builds the Secrets from local files that are NOT in Git (secretGenerator below).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: foodhub
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: foodhub
+    includeSelectors: false
+
+resources:
+  - namespace.yaml
+  - configmaps/foodhub-config.yaml
+  # stateful infrastructure: one database per service, broker, cache
+  - infrastructure/auth-db.yaml
+  - infrastructure/user-db.yaml
+  - infrastructure/restaurant-db.yaml
+  - infrastructure/order-db.yaml
+  - infrastructure/payment-db.yaml
+  - infrastructure/delivery-db.yaml
+  - infrastructure/notification-db.yaml
+  - infrastructure/rabbitmq.yaml
+  - infrastructure/redis.yaml
+  # business services
+  - deployments/auth.yaml
+  - deployments/user.yaml
+  - deployments/restaurant.yaml
+  - deployments/order.yaml
+  - deployments/payment.yaml
+  - deployments/delivery.yaml
+  - deployments/notification.yaml
+  - services/auth.yaml
+  - services/user.yaml
+  - services/restaurant.yaml
+  - services/order.yaml
+  - services/payment.yaml
+  - services/delivery.yaml
+  - services/notification.yaml
+  # edge
+  - deployments/gateway.yaml
+  - services/gateway.yaml
+  - deployments/frontend.yaml
+  - services/frontend.yaml
+
+# Secrets are generated from files created by scripts/init_secrets.py (both are in .gitignore).
+# The name gets a content hash suffix (foodhub-secrets-7h2k9...): when a password changes, the
+# Deployments reference a new Secret name and Kubernetes rolls the pods automatically.
+secretGenerator:
+  - name: foodhub-secrets
+    envs: [secrets/secrets.env]
+  - name: auth-jwt-key
+    files: [jwt_private.pem=secrets/jwt_private.pem]

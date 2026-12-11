@@ -1,0 +1,50 @@
+@base = http://127.0.0.1:8090
+@email = demo@example.com
+@password = Demo12345
+
+### Рестораны
+GET {{base}}/api/restaurants?limit=10
+
+### Зарегистрировать аккаунт
+POST {{base}}/api/auth/register
+Content-Type: application/json
+
+{"email":"{{email}}","password":"{{password}}","full_name":"FoodHub Demo"}
+
+### Войти
+# @name login
+POST {{base}}/api/auth/login
+Content-Type: application/json
+
+{"email":"{{email}}","password":"{{password}}"}
+
+### Меню — скопируйте идентификатор ресторана из списка
+@restaurant_id = replace-with-restaurant-id
+GET {{base}}/api/restaurants/{{restaurant_id}}
+
+### Заказ — скопируйте идентификатор блюда из меню и измените ключ для нового заказа
+@menu_item_id = replace-with-menu-item-id
+# @name order
+POST {{base}}/api/orders
+Authorization: Bearer {{login.response.body.$.access_token}}
+Content-Type: application/json
+Idempotency-Key: foodhub-demo-1
+
+{
+  "restaurant_id":"{{restaurant_id}}",
+  "items":[{"menu_item_id":"{{menu_item_id}}","quantity":1}],
+  "delivery_address":"str. Stefan cel Mare 1, ap. 5"
+}
+
+### Отслеживание
+GET {{base}}/api/orders/{{order.response.body.$.id}}
+Authorization: Bearer {{login.response.body.$.access_token}}
+
+### Детали доставки после оплаты
+GET {{base}}/api/deliveries/order/{{order.response.body.$.id}}
+Authorization: Bearer {{login.response.body.$.access_token}}
+
+### Сводка
+GET {{base}}/api/dashboard
+Authorization: Bearer {{login.response.body.$.access_token}}
+

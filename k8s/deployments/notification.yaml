@@ -1,0 +1,101 @@
+# notification-service: notification log in MongoDB (consumes every user-facing event).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notification-service
+  labels: {app: notification-service, tier: backend}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels: {app: notification-service}
+  strategy:
+    type: RollingUpdate
+    # Zero-downtime update: a new pod must become Ready before an old one is removed.
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  template:
+    metadata:
+      labels: {app: notification-service, tier: backend}
+    spec:
+      automountServiceAccountToken: false   # the app never talks to the Kubernetes API
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        # Kubernetes has no depends_on: the pod waits here until its database / broker accept connections.
+        - name: wait-for-deps
+          image: foodhub/notification-service:1.0.0
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "common.wait", "notification-db:27017", "rabbitmq:5672"]
+          # Init containers run one after another, so the pod reserves max(init), not the sum.
+          # With 200m CPU the Python imports alone took ~17 s; 500m brings the migration to ~3 s.
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 192Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      containers:
+        - name: notification-service
+          image: foodhub/notification-service:1.0.0
+          # Images are built locally (scripts/deploy.ps1), so never try to pull them from a registry.
+          imagePullPolicy: IfNotPresent
+          command: ["uvicorn", "--factory", "app.main:create_app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--timeout-graceful-shutdown", "20"]
+          ports:
+            - {name: http, containerPort: 8000}
+          # Non-secret configuration from ConfigMaps ...
+          envFrom:
+            - configMapRef: {name: foodhub-config}
+            - configMapRef: {name: notification-service-config}
+          # ... passwords from the Secret, and connection URLs assembled from both.
+          env:
+            - name: RABBITMQ_USER
+              valueFrom: {secretKeyRef: {name: foodhub-secrets, key: RABBITMQ_USER}}
+            - name: RABBITMQ_PASSWORD
+              valueFrom: {secretKeyRef: {name: foodhub-secrets, key: RABBITMQ_PASSWORD}}
+            - name: RABBITMQ_URL
+              value: "amqp://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@$(RABBITMQ_HOST):$(RABBITMQ_PORT)/"
+            - name: MONGO_USER
+              valueFrom: {secretKeyRef: {name: foodhub-secrets, key: NOTIFICATION_DB_USER}}
+            - name: MONGO_PASSWORD
+              valueFrom: {secretKeyRef: {name: foodhub-secrets, key: NOTIFICATION_DB_PASSWORD}}
+            - name: MONGO_URL
+              value: "mongodb://$(MONGO_USER):$(MONGO_PASSWORD)@$(MONGO_HOST):$(MONGO_PORT)/?authSource=admin"
+          resources:
+            # Measured with `docker stats`: a FastAPI service idles at 70-95 MiB.
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          # Gives the app up to 60 s to start before liveness checks begin.
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 2
+            failureThreshold: 30
+          # /health = the process is alive (no dependency checks). Fails 3 times -> container restarted.
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          # /ready = database / broker reachable. Fails -> pod removed from the Service endpoints, not restarted.
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          lifecycle:
+            # Let kube-proxy remove the pod from the Service before uvicorn stops accepting connections.
+            preStop:
+              exec: {command: ["sleep", "5"]}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: tmp, emptyDir: {sizeLimit: 16Mi}}

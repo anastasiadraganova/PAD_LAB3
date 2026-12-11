@@ -1,0 +1,12 @@
+# ClusterIP: stable virtual IP + DNS name `order-service` (inside the namespace) in front of all order-service pods.
+# Other services call http://order-service:8000 - never localhost or a pod IP.
+apiVersion: v1
+kind: Service
+metadata:
+  name: order-service
+  labels: {app: order-service}
+spec:
+  type: ClusterIP
+  selector: {app: order-service}
+  ports:
+    - {name: http, port: 8000, targetPort: http}

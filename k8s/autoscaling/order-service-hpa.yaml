@@ -1,0 +1,29 @@
+# Optional: automatic horizontal scaling of order-service by CPU (not part of kustomization.yaml).
+# Needs metrics-server, which Docker Desktop does not ship:
+#   kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+#   (Docker Desktop: add the --kubelet-insecure-tls arg to the metrics-server Deployment)
+#   minikube addons enable metrics-server
+#   kubectl apply -f k8s/autoscaling/order-service-hpa.yaml
+#   kubectl -n foodhub get hpa -w
+# While the HPA exists it owns the replica count: `kubectl scale` is overridden on its next check.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: order-service
+  namespace: foodhub
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: order-service
+  minReplicas: 2
+  maxReplicas: 5
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        # % of the CPU *request* (50m): above 70% on average -> add pods
+        target: {type: Utilization, averageUtilization: 70}
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 60

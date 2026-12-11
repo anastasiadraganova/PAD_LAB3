@@ -1,0 +1,278 @@
+name: foodhub-lab3
+
+# The whole system with one command:
+#   python scripts/init_secrets.py --env-only   # once: creates .env with random passwords
+#   docker compose up --build                   # or start.bat / ./start.sh, which do both
+#
+# Passwords come only from .env (not in Git). `${VAR:?...}` makes compose stop with a clear
+# message instead of silently starting with an empty password.
+# The images built here (foodhub/<service>:1.0.0) are the same ones Kubernetes runs (k8s/).
+
+
+# Host ports 3300 / 8300 / 830x differ from lab 2 (3100 / 8090 / 810x), so both stacks can run side by side.
+
+# Shared settings for every Python service
+x-service: &service
+  restart: unless-stopped
+  environment: &service-env
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ENVIRONMENT: ${ENVIRONMENT:-dev}
+    RABBITMQ_URL: amqp://${RABBITMQ_USER:-foodhub}:${RABBITMQ_PASSWORD:?run scripts/init_secrets.py}@rabbitmq:5672/
+    JWKS_URL: http://auth-service:8000/api/auth/.well-known/jwks.json
+  networks: [backend]
+  read_only: true            # same as readOnlyRootFilesystem in Kubernetes
+  tmpfs: [/tmp]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+x-postgres: &postgres
+  image: postgres:16-alpine
+  restart: unless-stopped
+  networks: [backend]
+  command: ["postgres", "-c", "shared_buffers=64MB"]
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+    interval: 5s
+    timeout: 3s
+    retries: 10
+
+services:
+  # ---------------------------------------------------------------- infrastructure
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    hostname: rabbitmq
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+      - ./infrastructure/rabbitmq-enabled-plugins:/etc/rabbitmq/enabled_plugins:ro
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-foodhub}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?run scripts/init_secrets.py}
+    ports:
+      - "127.0.0.1:15675:15672"   # management UI
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  auth-db:
+    <<: *postgres
+    environment: {POSTGRES_DB: auth, POSTGRES_USER: auth, POSTGRES_PASSWORD: "${AUTH_DB_PASSWORD:?run scripts/init_secrets.py}"}
+    volumes: [auth-db:/var/lib/postgresql/data]
+
+  user-db:
+    <<: *postgres
+    environment: {POSTGRES_DB: users, POSTGRES_USER: users, POSTGRES_PASSWORD: "${USER_DB_PASSWORD:?run scripts/init_secrets.py}"}
+    volumes: [user-db:/var/lib/postgresql/data]
+
+  restaurant-db:
+    <<: *postgres
+    environment: {POSTGRES_DB: restaurant, POSTGRES_USER: restaurant, POSTGRES_PASSWORD: "${RESTAURANT_DB_PASSWORD:?run scripts/init_secrets.py}"}
+    volumes: [restaurant-db:/var/lib/postgresql/data]
+
+  order-db:
+    <<: *postgres
+    environment: {POSTGRES_DB: orders, POSTGRES_USER: orders, POSTGRES_PASSWORD: "${ORDER_DB_PASSWORD:?run scripts/init_secrets.py}"}
+    volumes: [order-db:/var/lib/postgresql/data]
+
+  payment-db:
+    <<: *postgres
+    environment: {POSTGRES_DB: payment, POSTGRES_USER: payment, POSTGRES_PASSWORD: "${PAYMENT_DB_PASSWORD:?run scripts/init_secrets.py}"}
+    volumes: [payment-db:/var/lib/postgresql/data]
+
+  delivery-db:
+    <<: *postgres
+    environment: {POSTGRES_DB: delivery, POSTGRES_USER: delivery, POSTGRES_PASSWORD: "${DELIVERY_DB_PASSWORD:?run scripts/init_secrets.py}"}
+    volumes: [delivery-db:/var/lib/postgresql/data]
+
+  notification-db:
+    image: mongo:7
+    restart: unless-stopped
+    command: ["mongod", "--wiredTigerCacheSizeGB", "0.25"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${NOTIFICATION_DB_USER:-notification}
+      MONGO_INITDB_ROOT_PASSWORD: ${NOTIFICATION_DB_PASSWORD:?run scripts/init_secrets.py}
+    networks: [backend]
+    volumes: [notification-db:/data/db]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ---------------------------------------------------------------- business services
+  auth-service:
+    <<: *service
+    image: foodhub/auth-service:1.0.0
+    build: {context: ., dockerfile: services/auth-service/Dockerfile}
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgresql+asyncpg://auth:${AUTH_DB_PASSWORD}@auth-db:5432/auth
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@foodhub.md}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?run scripts/init_secrets.py}
+      ACCESS_TOKEN_TTL_SECONDS: ${ACCESS_TOKEN_TTL_SECONDS:-900}
+    volumes: [auth-keys:/data/keys]
+    ports: ["127.0.0.1:8301:8000"]
+    depends_on:
+      auth-db: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+
+  user-service:
+    <<: *service
+    image: foodhub/user-service:1.0.0
+    build: {context: ., dockerfile: services/user-service/Dockerfile}
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgresql+asyncpg://users:${USER_DB_PASSWORD}@user-db:5432/users
+    ports: ["127.0.0.1:8302:8000"]
+    depends_on:
+      user-db: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+
+  restaurant-service:
+    <<: *service
+    image: foodhub/restaurant-service:1.0.0
+    build: {context: ., dockerfile: services/restaurant-service/Dockerfile}
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgresql+asyncpg://restaurant:${RESTAURANT_DB_PASSWORD}@restaurant-db:5432/restaurant
+      GRPC_PORT: "50051"
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
+    ports: ["127.0.0.1:8303:8000"]
+    depends_on:
+      restaurant-db: {condition: service_healthy}
+
+  order-service:
+    <<: *service
+    image: foodhub/order-service:1.0.0
+    build: {context: ., dockerfile: services/order-service/Dockerfile}
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgresql+asyncpg://orders:${ORDER_DB_PASSWORD}@order-db:5432/orders
+      RESTAURANT_GRPC_TARGET: restaurant-service:50051
+    ports: ["127.0.0.1:8304:8000"]
+    depends_on:
+      order-db: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+      restaurant-service: {condition: service_healthy}
+
+  payment-service:
+    <<: *service
+    image: foodhub/payment-service:1.0.0
+    build: {context: ., dockerfile: services/payment-service/Dockerfile}
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgresql+asyncpg://payment:${PAYMENT_DB_PASSWORD}@payment-db:5432/payment
+      DECLINE_ABOVE_AMOUNT: ${DECLINE_ABOVE_AMOUNT:-3000}
+      PROVIDER_LATENCY_MS: ${PROVIDER_LATENCY_MS:-500}
+    ports: ["127.0.0.1:8305:8000"]
+    depends_on:
+      payment-db: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+
+  notification-service:
+    <<: *service
+    image: foodhub/notification-service:1.0.0
+    build: {context: ., dockerfile: services/notification-service/Dockerfile}
+    environment:
+      <<: *service-env
+      MONGO_URL: mongodb://${NOTIFICATION_DB_USER:-notification}:${NOTIFICATION_DB_PASSWORD}@notification-db:27017/?authSource=admin
+      MONGO_DB: notifications
+    ports: ["127.0.0.1:8306:8000"]
+    depends_on:
+      notification-db: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+
+  delivery-service:
+    <<: *service
+    image: foodhub/delivery-service:1.0.0
+    build: {context: ., dockerfile: services/delivery-service/Dockerfile}
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgresql+asyncpg://delivery:${DELIVERY_DB_PASSWORD}@delivery-db:5432/delivery
+      SEED_COURIERS: ${SEED_COURIERS:-true}
+    ports: ["127.0.0.1:8307:8000"]
+    depends_on:
+      delivery-db: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+
+  # ---------------------------------------------------------------- edge
+  gateway:
+    <<: *service
+    image: foodhub/gateway:1.0.0
+    build: {context: ., dockerfile: gateway/Dockerfile}
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      REDIS_URL: redis://redis:6379/0
+      JWKS_URL: http://auth-service:8000/api/auth/.well-known/jwks.json
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-300}
+      LOGIN_RATE_LIMIT_PER_MINUTE: ${LOGIN_RATE_LIMIT_PER_MINUTE:-20}
+      CORS_ORIGINS: http://localhost:3300,http://127.0.0.1:3300
+    ports: ["127.0.0.1:8300:8000"]
+    networks: [backend, frontend]
+    depends_on:
+      redis: {condition: service_healthy}
+      auth-service: {condition: service_healthy}
+
+  frontend:
+    image: foodhub/frontend:1.0.0
+    build: {context: frontend}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    ports: ["127.0.0.1:3300:8080"]
+    networks: [frontend]
+    depends_on: [gateway]
+
+  # ---------------------------------------------------------------- monitoring
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    restart: unless-stopped
+    volumes:
+      - ./infrastructure/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports: ["127.0.0.1:9093:9090"]
+    networks: [backend]
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?run scripts/init_secrets.py}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/foodhub.json
+    volumes:
+      - ./infrastructure/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infrastructure/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["127.0.0.1:3301:3000"]
+    networks: [backend]
+    depends_on: [prometheus]
+
+networks:
+  backend:
+  frontend:
+
+volumes:
+  rabbitmq-data:
+  auth-db:
+  user-db:
+  restaurant-db:
+  order-db:
+  payment-db:
+  notification-db:
+  delivery-db:
+  auth-keys:

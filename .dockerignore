@@ -1,0 +1,21 @@
+# Root ignore file. Every image has its own allow-list next to its Dockerfile
+# (<Dockerfile>.dockerignore), this one is the fallback for plain `docker build .`.
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.ruff_cache
+**/*.egg-info
+**/build
+.venv
+.git
+.github
+docs
+tests
+k8s
+scripts
+*.db
+*.pem
+.env
+.env.*
+*.md
+*.png

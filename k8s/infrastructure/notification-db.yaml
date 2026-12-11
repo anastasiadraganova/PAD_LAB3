@@ -1,0 +1,60 @@
+# notification-db: MongoDB for notification-service (log of notifications = append-only documents).
+apiVersion: v1
+kind: Service
+metadata:
+  name: notification-db
+  labels: {app: notification-db, tier: database}
+spec:
+  clusterIP: None
+  selector: {app: notification-db}
+  ports:
+    - {name: mongo, port: 27017, targetPort: mongo}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: notification-db
+  labels: {app: notification-db, tier: database}
+spec:
+  serviceName: notification-db
+  replicas: 1
+  selector:
+    matchLabels: {app: notification-db}
+  template:
+    metadata:
+      labels: {app: notification-db, tier: database}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: mongo
+          image: mongo:7
+          # Without a cap WiredTiger takes 50% of the node's RAM, not of the container limit.
+          args: ["--wiredTigerCacheSizeGB", "0.25"]
+          ports:
+            - {name: mongo, containerPort: 27017}
+          env:
+            - name: MONGO_INITDB_ROOT_USERNAME
+              valueFrom: {secretKeyRef: {name: foodhub-secrets, key: NOTIFICATION_DB_USER}}
+            - name: MONGO_INITDB_ROOT_PASSWORD
+              valueFrom: {secretKeyRef: {name: foodhub-secrets, key: NOTIFICATION_DB_PASSWORD}}
+          resources:
+            # measured 220-315 MiB idle
+            requests: {cpu: 50m, memory: 256Mi}
+            limits: {cpu: 1000m, memory: 640Mi}
+          livenessProbe:
+            tcpSocket: {port: mongo}
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          readinessProbe:
+            exec: {command: ["mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          volumeMounts:
+            - {name: data, mountPath: /data/db}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: 1Gi}

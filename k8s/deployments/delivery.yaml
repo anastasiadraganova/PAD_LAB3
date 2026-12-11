@@ -1,0 +1,130 @@
+# delivery-service: couriers and delivery simulation.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: delivery-service
+  labels: {app: delivery-service, tier: backend}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels: {app: delivery-service}
+  strategy:
+    type: RollingUpdate
+    # Zero-downtime update: a new pod must become Ready before an old one is removed.
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  template:
+    metadata:
+      labels: {app: delivery-service, tier: backend}
+    spec:
+      automountServiceAccountToken: false   # the app never talks to the Kubernetes API
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        # Kubernetes has no depends_on: the pod waits here until its database / broker accept connections.
+        - name: wait-for-deps
+          image: foodhub/delivery-service:1.0.0
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "common.wait", "delivery-db:5432", "rabbitmq:5672"]
+          # Init containers run one after another, so the pod reserves max(init), not the sum.
+          # With 200m CPU the Python imports alone took ~17 s; 500m brings the migration to ~3 s.
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 192Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+        # Schema migrations run before the API starts. Replicas take a PostgreSQL advisory lock,
+        # so only one of them migrates at a time (see libs/common/common/migrations.py).
+        - name: migrate
+          image: foodhub/delivery-service:1.0.0
+          imagePullPolicy: IfNotPresent
+          command: ["alembic", "upgrade", "head"]
+          envFrom:
+            - configMapRef: {name: foodhub-config}
+            - configMapRef: {name: delivery-service-config}
+          env:
+            - name: DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: foodhub-secrets, key: DELIVERY_DB_PASSWORD}}
+            # $(VAR) is expanded by Kubernetes from variables defined above / in envFrom.
+            - name: DATABASE_URL
+              value: "postgresql+asyncpg://$(DB_USER):$(DB_PASSWORD)@$(DB_HOST):$(DB_PORT)/$(DB_NAME)"
+            - name: RABBITMQ_USER
+              valueFrom: {secretKeyRef: {name: foodhub-secrets, key: RABBITMQ_USER}}
+            - name: RABBITMQ_PASSWORD
+              valueFrom: {secretKeyRef: {name: foodhub-secrets, key: RABBITMQ_PASSWORD}}
+            - name: RABBITMQ_URL
+              value: "amqp://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@$(RABBITMQ_HOST):$(RABBITMQ_PORT)/"
+          # Init containers run one after another, so the pod reserves max(init), not the sum.
+          # With 200m CPU the Python imports alone took ~17 s; 500m brings the migration to ~3 s.
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 192Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      containers:
+        - name: delivery-service
+          image: foodhub/delivery-service:1.0.0
+          # Images are built locally (scripts/deploy.ps1), so never try to pull them from a registry.
+          imagePullPolicy: IfNotPresent
+          command: ["uvicorn", "--factory", "app.main:create_app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--timeout-graceful-shutdown", "20"]
+          ports:
+            - {name: http, containerPort: 8000}
+          # Non-secret configuration from ConfigMaps ...
+          envFrom:
+            - configMapRef: {name: foodhub-config}
+            - configMapRef: {name: delivery-service-config}
+          # ... passwords from the Secret, and connection URLs assembled from both.
+          env:
+            - name: DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: foodhub-secrets, key: DELIVERY_DB_PASSWORD}}
+            # $(VAR) is expanded by Kubernetes from variables defined above / in envFrom.
+            - name: DATABASE_URL
+              value: "postgresql+asyncpg://$(DB_USER):$(DB_PASSWORD)@$(DB_HOST):$(DB_PORT)/$(DB_NAME)"
+            - name: RABBITMQ_USER
+              valueFrom: {secretKeyRef: {name: foodhub-secrets, key: RABBITMQ_USER}}
+            - name: RABBITMQ_PASSWORD
+              valueFrom: {secretKeyRef: {name: foodhub-secrets, key: RABBITMQ_PASSWORD}}
+            - name: RABBITMQ_URL
+              value: "amqp://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@$(RABBITMQ_HOST):$(RABBITMQ_PORT)/"
+          resources:
+            # Measured with `docker stats`: a FastAPI service idles at 70-95 MiB.
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          # Gives the app up to 60 s to start before liveness checks begin.
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 2
+            failureThreshold: 30
+          # /health = the process is alive (no dependency checks). Fails 3 times -> container restarted.
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          # /ready = database / broker reachable. Fails -> pod removed from the Service endpoints, not restarted.
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          lifecycle:
+            # Let kube-proxy remove the pod from the Service before uvicorn stops accepting connections.
+            preStop:
+              exec: {command: ["sleep", "5"]}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: tmp, emptyDir: {sizeLimit: 16Mi}}

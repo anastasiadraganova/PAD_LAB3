@@ -1,0 +1,12 @@
+# ClusterIP: stable virtual IP + DNS name `delivery-service` (inside the namespace) in front of all delivery-service pods.
+# Other services call http://delivery-service:8000 - never localhost or a pod IP.
+apiVersion: v1
+kind: Service
+metadata:
+  name: delivery-service
+  labels: {app: delivery-service}
+spec:
+  type: ClusterIP
+  selector: {app: delivery-service}
+  ports:
+    - {name: http, port: 8000, targetPort: http}

@@ -1,0 +1,228 @@
+# FoodHub CI/CD
+#
+#   CI (every push and pull request):
+#     lint -> unit-tests (9 components) -> e2e in Docker Compose
+#     docker-images: hadolint + build of all 9 images
+#     k8s-manifests: kustomize render + kubeconform schema validation
+#   CD (push to main, only after the whole CI is green):
+#     publish:        push the 9 images to GitHub Container Registry
+#                     ghcr.io/<owner>/foodhub-<service>:<commit sha> and :latest
+#     deploy-staging: create a throwaway Kubernetes cluster (kind), deploy exactly the published
+#                     images with `kubectl apply -k`, wait for every pod, run the e2e tests against it.
+#                     The rendered manifest (with pinned image tags) is kept as a build artifact.
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  SERVICES: auth-service user-service restaurant-service order-service payment-service delivery-service notification-service gateway frontend
+
+jobs:
+  # ================================================================== CI
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - run: pip install ruff
+      - run: ruff check .
+
+  unit-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        component:
+          - libs/common
+          - gateway
+          - services/auth-service
+          - services/user-service
+          - services/restaurant-service
+          - services/order-service
+          - services/payment-service
+          - services/notification-service
+          - services/delivery-service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13", cache: pip}
+      - name: Install dependencies
+        run: |
+          pip install ./libs/common -r requirements-dev.txt
+          if [ -f "${{ matrix.component }}/requirements.txt" ]; then pip install -r "${{ matrix.component }}/requirements.txt"; fi
+      - name: Run tests
+        working-directory: ${{ matrix.component }}
+        run: pytest -q
+
+  docker-images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint Dockerfiles
+        run: |
+          for f in gateway/Dockerfile services/*/Dockerfile frontend/Dockerfile; do
+            echo "== $f"; docker run --rm -i hadolint/hadolint:v2.12.0 < "$f"
+          done
+      - name: Build images
+        run: cp .env.example .env && docker compose build
+      - name: Image sizes
+        run: docker images --format '{{.Repository}}:{{.Tag}} {{.Size}}' | grep '^foodhub/'
+
+  k8s-manifests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - name: Generate throwaway secrets
+        run: pip install cryptography && python scripts/init_secrets.py
+      - name: Render manifests
+        run: kubectl kustomize k8s > rendered.yaml
+      - name: Validate against Kubernetes schemas
+        run: docker run --rm -v "$PWD:/w" ghcr.io/yannh/kubeconform:v0.6.7 -strict -summary /w/rendered.yaml
+
+  e2e:
+    runs-on: ubuntu-latest
+    needs: unit-tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - name: Generate .env (random passwords)
+        run: python scripts/init_secrets.py --env-only
+      - name: Start stack
+        run: docker compose up -d --build --wait --wait-timeout 300
+      - name: Run e2e tests
+        run: |
+          pip install httpx pytest
+          pytest -q tests/e2e
+      - name: Service logs
+        if: failure()
+        run: docker compose logs --tail=200
+      - name: Stop stack
+        if: always()
+        run: docker compose down -v
+
+  # ================================================================== CD
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [lint, unit-tests, docker-images, k8s-manifests, e2e]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Registry name (lower case)
+        run: echo "REGISTRY=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build images
+        run: cp .env.example .env && docker compose build
+      - name: Push ghcr.io/<owner>/foodhub-<service>:<sha> and :latest
+        run: |
+          for svc in $SERVICES; do
+            for tag in "$GITHUB_SHA" latest; do
+              docker tag "foodhub/$svc:1.0.0" "$REGISTRY/foodhub-$svc:$tag"
+              docker push --quiet "$REGISTRY/foodhub-$svc:$tag"
+            done
+          done
+      - name: Summary
+        run: |
+          echo "### Published images" >> "$GITHUB_STEP_SUMMARY"
+          for svc in $SERVICES; do echo "- \`$REGISTRY/foodhub-$svc:$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"; done
+
+  deploy-staging:
+    needs: publish
+    runs-on: ubuntu-latest
+    environment: staging
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - name: Registry name (lower case)
+        run: echo "REGISTRY=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Create Kubernetes cluster (kind)
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: staging
+      - name: Pull the published images into the cluster
+        run: |
+          for svc in $SERVICES; do
+            docker pull --quiet "$REGISTRY/foodhub-$svc:$GITHUB_SHA"
+            kind load docker-image --name staging "$REGISTRY/foodhub-$svc:$GITHUB_SHA"
+          done
+      - name: Generate secrets for this environment
+        run: pip install cryptography && python scripts/init_secrets.py
+      - name: Kustomize overlay that pins the published images
+        run: |
+          mkdir -p deploy
+          {
+            echo "apiVersion: kustomize.config.k8s.io/v1beta1"
+            echo "kind: Kustomization"
+            echo "resources: [../k8s]"
+            echo "images:"
+            for svc in $SERVICES; do
+              echo "  - {name: foodhub/$svc, newName: $REGISTRY/foodhub-$svc, newTag: \"$GITHUB_SHA\"}"
+            done
+          } > deploy/kustomization.yaml
+          cat deploy/kustomization.yaml
+          kubectl kustomize deploy > foodhub-k8s.yaml
+          grep -c "image: $REGISTRY/" foodhub-k8s.yaml
+      - name: Deploy (kubectl apply -k)
+        run: kubectl apply -k deploy
+      - name: Wait for databases, broker and services
+        run: |
+          for sts in auth-db user-db restaurant-db order-db payment-db delivery-db notification-db rabbitmq; do
+            kubectl -n foodhub rollout status "statefulset/$sts" --timeout=300s
+          done
+          kubectl -n foodhub wait --for=condition=Available deployment --all --timeout=600s
+          kubectl -n foodhub get pods -o wide
+      - name: Smoke + e2e tests against the cluster
+        run: |
+          kubectl -n foodhub port-forward svc/gateway 8300:8000 > /tmp/port-forward.log 2>&1 &
+          for _ in $(seq 1 30); do curl -sf http://127.0.0.1:8300/api/status && break; sleep 2; done
+          echo
+          pip install httpx pytest
+          GATEWAY_URL=http://127.0.0.1:8300 pytest -q tests/e2e
+      - name: Diagnostics
+        if: failure()
+        run: |
+          kubectl -n foodhub get pods,events --sort-by=.lastTimestamp | tail -60
+          for d in $(kubectl -n foodhub get deploy -o name); do echo "== $d"; kubectl -n foodhub logs "$d" --all-containers --tail=40 || true; done
+      - name: Keep the deployed manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: foodhub-k8s-${{ github.sha }}
+          path: foodhub-k8s.yaml
+      - name: Summary
+        run: |
+          {
+            echo "### Deployed to staging (kind)"
+            echo '```'
+            kubectl -n foodhub get pods
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

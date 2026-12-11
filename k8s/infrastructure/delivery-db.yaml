@@ -1,0 +1,63 @@
+# delivery-db: PostgreSQL owned by exactly one service (database per service).
+# StatefulSet + PersistentVolumeClaim: the pod keeps its name (delivery-db-0) and its disk across restarts.
+apiVersion: v1
+kind: Service
+metadata:
+  name: delivery-db
+  labels: {app: delivery-db, tier: database}
+spec:
+  clusterIP: None          # headless: DNS `delivery-db` points straight at the single pod
+  selector: {app: delivery-db}
+  ports:
+    - {name: postgres, port: 5432, targetPort: postgres}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: delivery-db
+  labels: {app: delivery-db, tier: database}
+spec:
+  serviceName: delivery-db
+  replicas: 1
+  selector:
+    matchLabels: {app: delivery-db}
+  template:
+    metadata:
+      labels: {app: delivery-db, tier: database}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          args: ["-c", "shared_buffers=64MB", "-c", "max_connections=100"]
+          ports:
+            - {name: postgres, containerPort: 5432}
+          env:
+            - {name: POSTGRES_DB, value: "delivery"}
+            - {name: POSTGRES_USER, value: "delivery"}
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: foodhub-secrets, key: DELIVERY_DB_PASSWORD}}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+          resources:
+            # idle PostgreSQL with a small schema: 20-45 MiB
+            requests: {cpu: 25m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          livenessProbe:
+            exec: {command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]}
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            exec: {command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]}
+            periodSeconds: 5
+            timeoutSeconds: 3
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: 1Gi}

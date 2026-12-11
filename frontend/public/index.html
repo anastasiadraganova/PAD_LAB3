@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>FoodHub — доставка еды в Кишинёве</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">F</span>FoodHub</a>
+      <nav aria-label="Разделы">
+        <a href="#restaurants">Рестораны</a>
+        <a href="#orders">Мои заказы</a>
+        <a href="/architecture.html">Архитектура</a>
+      </nav>
+      <button class="secondary" id="account" type="button">Войти</button>
+    </div>
+  </header>
+  <main class="wrap">
+    <section class="hero">
+      <div class="hero-copy">
+        <p class="location">Кишинёв, Молдова</p>
+        <h1>Что сегодня<br>на ужин?</h1>
+        <p>Выбери ресторан, собери заказ и следи за доставкой до двери.</p>
+        <a class="button" href="#restaurants">Выбрать ресторан <span aria-hidden="true">↓</span></a>
+      </div>
+      <div class="hero-art" aria-hidden="true"><span class="plate"><span class="pizza"></span></span></div>
+    </section>
+
+    <div class="layout">
+      <section id="restaurants" aria-labelledby="restaurants-title">
+        <div class="section-heading">
+          <h2 id="restaurants-title">Рестораны</h2>
+          <form id="search" role="search">
+            <input id="query" type="search" placeholder="Найти ресторан" aria-label="Найти ресторан" maxlength="100">
+            <button class="secondary" type="submit">Найти</button>
+          </form>
+        </div>
+        <div id="restaurant-list" class="restaurant-list" aria-live="polite"></div>
+        <div class="pagination">
+          <button class="secondary" id="previous" type="button" hidden>Назад</button>
+          <button class="secondary" id="next" type="button" hidden>Дальше</button>
+        </div>
+        <section id="menu" class="menu" aria-live="polite" hidden></section>
+      </section>
+      <aside class="cart card" aria-labelledby="cart-title">
+        <h2 id="cart-title">Корзина <span id="cart-count" class="count" hidden></span></h2>
+        <div id="cart-items"></div>
+        <div id="cart-totals" class="totals" hidden></div>
+        <form id="checkout" hidden>
+          <label for="address">Адрес доставки</label>
+          <input id="address" autocomplete="street-address" placeholder="Улица, дом, квартира" required minlength="5" maxlength="300">
+          <button class="button" type="submit">Оформить заказ</button>
+        </form>
+        <p id="cart-message" class="feedback" role="status" hidden></p>
+      </aside>
+    </div>
+
+    <section id="orders" class="orders" aria-labelledby="orders-title">
+      <div class="section-heading">
+        <h2 id="orders-title">Мои заказы</h2>
+        <button class="secondary" id="refresh-orders" type="button" hidden>Обновить</button>
+      </div>
+      <p id="orders-message" class="feedback" role="status" hidden></p>
+      <div id="order-list" class="order-list"></div>
+    </section>
+  </main>
+  <footer class="wrap footer"><span>FoodHub</span><span><a href="/architecture.html">Как устроен FoodHub</a> · <a href="/docs">Документация API</a></span></footer>
+
+  <dialog id="auth-dialog">
+    <div class="dialog-heading">
+      <h2 id="auth-title">Войти</h2>
+      <button class="icon-button" id="close-auth" type="button" aria-label="Закрыть">×</button>
+    </div>
+    <form id="auth-form">
+      <label id="name-field" hidden>Имя<input id="name" name="full_name" autocomplete="name" maxlength="200"></label>
+      <label>Email<input name="email" type="email" autocomplete="email" required></label>
+      <label>Пароль<input id="password" name="password" type="password" autocomplete="current-password" required maxlength="72"></label>
+      <p id="auth-message" class="feedback" role="status" hidden></p>
+      <button class="button" type="submit">Войти</button>
+      <button class="text-button" id="toggle-auth" type="button">Создать аккаунт</button>
+    </form>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,7 @@
+# All FoodHub objects live in their own namespace: `kubectl delete namespace foodhub` removes everything.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: foodhub
+  labels:
+    app.kubernetes.io/part-of: foodhub

@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>FoodHub — архитектура</title>
+  <link rel="stylesheet" href="/styles.css">
+  <style>
+    .arch-intro { max-width: 760px; color: var(--muted); line-height: 1.55; margin: 0 0 22px; }
+    .arch h1 { font-size: clamp(1.9rem, 4vw, 2.6rem); letter-spacing: -.04em; margin: 30px 0 10px; }
+    .arch h2 { font-size: 1.35rem; letter-spacing: -.02em; margin: 34px 0 12px; }
+    .diagram { overflow-x: auto; padding: 14px; }
+    .diagram svg { display: block; width: 100%; min-width: 860px; height: auto; }
+    .node rect { fill: #fffdf9; stroke: #d9c8bc; stroke-width: 1.5; }
+    .node.edge rect { fill: var(--plum); stroke: var(--plum); }
+    .node.edge text { fill: #fff8f1; }
+    .node text { fill: var(--ink); font: 700 15px system-ui, "Segoe UI", sans-serif; }
+    .node text.sub { font-weight: 500; font-size: 12px; fill: var(--muted); }
+    .node.edge text.sub { fill: #e9cfdd; }
+    .db rect { fill: #f6eee6; stroke: #e3d4c8; }
+    .db text { fill: var(--muted); font: 600 12px system-ui, "Segoe UI", sans-serif; }
+    .bus rect { fill: #fff1e8; stroke: var(--accent); stroke-width: 1.5; }
+    .bus text { fill: #7a3f22; font: 700 15px system-ui, "Segoe UI", sans-serif; }
+    .rest { stroke: #a99486; stroke-width: 1.4; fill: none; }
+    .grpc { stroke: #a64d84; stroke-width: 3; fill: none; }
+    .event { stroke: #e08b62; stroke-width: 1.6; stroke-dasharray: 6 5; fill: none; }
+    .label { font: 700 12px system-ui, "Segoe UI", sans-serif; fill: #a64d84; }
+    .dot { fill: #c9bdb4; }
+    .dot.up { fill: #2f8f55; }
+    .dot.degraded { fill: #d29a22; }
+    .dot.down { fill: #c0423c; }
+    .legend { display: flex; flex-wrap: wrap; gap: 18px; margin: 12px 4px 0; color: var(--muted); font-size: .92rem; }
+    .legend span { display: inline-flex; align-items: center; gap: 8px; }
+    .legend i { display: inline-block; width: 34px; border-top: 2px solid #a99486; }
+    .legend i.g { border-top: 4px solid #a64d84; }
+    .legend i.e { border-top: 2px dashed #e08b62; }
+    .legend b.d { width: 11px; height: 11px; border-radius: 50%; background: #2f8f55; display: inline-block; }
+    .status-line { margin: 10px 4px 0; color: var(--muted); font-size: .9rem; }
+    table.events { width: 100%; border-collapse: collapse; background: #fffdf9; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+    table.events th, table.events td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    table.events th { font-size: .85rem; color: var(--muted); background: #f8f1ea; }
+    table.events tr:last-child td { border-bottom: none; }
+    table.events code { background: #f6eee6; padding: 2px 6px; border-radius: 6px; font-size: .88rem; }
+    .services { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+    .services .card { padding: 16px; }
+    .services h3 { margin: 0 0 6px; font-size: 1.05rem; display: flex; align-items: center; gap: 8px; }
+    .services p { margin: 0; color: var(--muted); font-size: .93rem; line-height: 1.45; }
+    .services .meta { margin-top: 8px; font-size: .82rem; }
+    .flow { counter-reset: step; list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+    .flow li { position: relative; padding: 12px 14px 12px 52px; border: 1px solid var(--line); border-radius: 14px; background: #fffdf9; line-height: 1.5; }
+    .flow li::before { counter-increment: step; content: counter(step); position: absolute; left: 14px; top: 12px; width: 26px; height: 26px; border-radius: 50%; background: var(--plum); color: #ffcfb4; display: grid; place-items: center; font-weight: 800; font-size: .85rem; }
+    .flow code, .services code { background: #f6eee6; padding: 1px 5px; border-radius: 6px; font-size: .86rem; }
+    .tools { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+    nav a[aria-current="page"] { color: var(--ink); }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">F</span>FoodHub</a>
+      <nav aria-label="Разделы">
+        <a href="/#restaurants">Рестораны</a>
+        <a href="/#orders">Мои заказы</a>
+        <a href="/architecture.html" aria-current="page">Архитектура</a>
+      </nav>
+      <a class="secondary" href="/">На сайт</a>
+    </div>
+  </header>
+
+  <main class="wrap arch">
+    <h1>Как устроен FoodHub</h1>
+    <p class="arch-intro">
+      Семь независимых сервисов, у каждого своя база данных. Клиент общается только с API Gateway по REST.
+      Внутри сервисы связаны двумя способами: синхронный gRPC-вызов на кухню ресторана и асинхронные события через RabbitMQ.
+      Цветные точки на схеме — живой статус сервисов, он обновляется каждые 5 секунд.
+    </p>
+
+    <section class="card diagram" aria-label="Схема сервисов">
+      <svg viewBox="0 0 1100 500" role="img" aria-labelledby="diagram-title">
+        <title id="diagram-title">Схема взаимодействия сервисов FoodHub</title>
+        <defs>
+          <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" fill="#a99486"/>
+          </marker>
+          <marker id="arrow-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" fill="#a64d84"/>
+          </marker>
+          <marker id="arrow-e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" fill="#e08b62"/>
+          </marker>
+        </defs>
+
+        <!-- edge row -->
+        <g class="node"><rect x="70" y="20" width="170" height="62" rx="14"/><text x="155" y="48" text-anchor="middle">Браузер</text><text class="sub" x="155" y="67" text-anchor="middle">пользователь</text></g>
+        <g class="node"><rect x="310" y="20" width="190" height="62" rx="14"/><text x="405" y="48" text-anchor="middle">Frontend</text><text class="sub" x="405" y="67" text-anchor="middle">nginx · :3100</text></g>
+        <g class="node edge"><rect x="570" y="20" width="200" height="62" rx="14"/><text x="670" y="48" text-anchor="middle">API Gateway</text><text class="sub" x="670" y="67" text-anchor="middle">:8090 · JWT · лимиты</text></g>
+        <g class="db"><rect x="850" y="28" width="130" height="46" rx="12"/><text x="915" y="56" text-anchor="middle">Redis · rate limit</text></g>
+        <path class="rest" d="M240 51 H306" marker-end="url(#arrow)"/>
+        <path class="rest" d="M500 51 H566" marker-end="url(#arrow)"/>
+        <path class="rest" d="M770 51 H846" marker-end="url(#arrow)"/>
+
+        <!-- REST fan-out from gateway -->
+        <g id="rest-lines"></g>
+        <text class="label" x="684" y="128" fill="#8a7568" style="fill:#8a7568">REST</text>
+
+        <!-- services, DBs and event links are generated below by the script so positions stay consistent -->
+        <g id="services"></g>
+
+        <!-- gRPC order -> restaurant (positioned by the script) -->
+        <path class="grpc" id="grpc-path" d="" />
+        <text class="label" id="grpc-label" text-anchor="middle">gRPC</text>
+
+        <!-- bus -->
+        <g class="bus"><rect x="20" y="430" width="1060" height="58" rx="14"/>
+          <text x="550" y="457" text-anchor="middle">RabbitMQ · exchange foodhub.events</text>
+          <text x="550" y="477" text-anchor="middle" style="font-weight:500;font-size:12px">у каждого подписчика своя очередь и DLQ</text>
+        </g>
+      </svg>
+      <div class="legend">
+        <span><i></i> REST через gateway</span>
+        <span><i class="g"></i> gRPC (резерв порций)</span>
+        <span><i class="e"></i> события RabbitMQ</span>
+        <span><b class="d"></b> сервис работает</span>
+      </div>
+      <p class="status-line" id="status-line">Проверяем статус сервисов…</p>
+    </section>
+
+    <h2>Сервисы</h2>
+    <div class="services" id="service-cards"></div>
+
+    <h2>Кто кому отправляет события</h2>
+    <table class="events">
+      <thead><tr><th>Публикует</th><th>Событие</th><th>Получают и что делают</th></tr></thead>
+      <tbody>
+        <tr><td>auth</td><td><code>user.registered</code></td><td>user — создаёт профиль · notification — «Добро пожаловать»</td></tr>
+        <tr><td>auth</td><td><code>user.role_changed</code></td><td>user — обновляет роль в профиле</td></tr>
+        <tr><td>order</td><td><code>order.created</code></td><td>payment — списывает деньги · notification — «Заказ оформлен»</td></tr>
+        <tr><td>order</td><td><code>order.confirmed</code></td><td>delivery — назначает курьера · notification — «Заказ готовится»</td></tr>
+        <tr><td>order</td><td><code>order.cancelled</code></td><td>payment — возврат · delivery — освобождает курьера · notification</td></tr>
+        <tr><td>payment</td><td><code>payment.succeeded</code></td><td>order — подтверждает заказ на кухне (gRPC)</td></tr>
+        <tr><td>payment</td><td><code>payment.failed</code></td><td>order — отменяет заказ и возвращает порции · notification</td></tr>
+        <tr><td>payment</td><td><code>payment.refunded</code></td><td>notification — «Возврат средств»</td></tr>
+        <tr><td>delivery</td><td><code>delivery.assigned</code> · <code>picked_up</code> · <code>completed</code></td><td>order — меняет статус заказа · notification — уведомления о курьере</td></tr>
+      </tbody>
+    </table>
+
+    <h2>Путь одного заказа</h2>
+    <ol class="flow">
+      <li>Браузер → gateway → <b>order</b>: <code>POST /api/orders</code>. Gateway проверяет JWT и лимит запросов.</li>
+      <li><b>order</b> → <b>restaurant</b> по gRPC <code>ReserveItems</code>: порции всех блюд резервируются одной транзакцией, иначе — ошибка «не хватает порций».</li>
+      <li><b>order</b> сохраняет заказ <code>PENDING_PAYMENT</code> и событие <code>order.created</code> в outbox. Клиент сразу получает ответ.</li>
+      <li><b>payment</b> списывает деньги → <code>payment.succeeded</code>. При отказе — <code>payment.failed</code>, заказ отменяется, порции возвращаются (компенсация).</li>
+      <li><b>order</b> подтверждает резерв на кухне (gRPC <code>ConfirmReservation</code>) → <code>order.confirmed</code>.</li>
+      <li><b>delivery</b> назначает свободного курьера → <code>delivery.assigned</code>, затем <code>picked_up</code> и <code>completed</code>. Заказ становится <code>DELIVERED</code>.</li>
+      <li><b>notification</b> на каждом шаге сохраняет уведомление в MongoDB и «отправляет» письмо.</li>
+    </ol>
+
+    <h2>Посмотреть вживую</h2>
+    <div class="tools">
+      <a class="secondary" href="/docs" target="_blank" rel="noopener">Swagger всех сервисов</a>
+      <a class="secondary" href="/api/status" target="_blank" rel="noopener">JSON статуса</a>
+      <a class="secondary" href="http://localhost:15673/#/exchanges/%2F/foodhub.events" target="_blank" rel="noopener">RabbitMQ: подписки</a>
+      <a class="secondary" href="http://localhost:3101" target="_blank" rel="noopener">Grafana</a>
+    </div>
+  </main>
+  <footer class="wrap footer"><span>FoodHub</span><a href="/docs">Документация API</a></footer>
+
+  <script>
+    "use strict";
+    const SVG = "http://www.w3.org/2000/svg";
+    const SERVICES = [
+      { key: "auth", title: "auth", port: 8101, db: "PostgreSQL", bus: "pub",
+        text: "Регистрация, вход, JWT (RS256) и роли. Отдаёт публичный ключ (JWKS), по которому все проверяют токены." },
+      { key: "user", title: "user", port: 8102, db: "PostgreSQL", bus: "sub",
+        text: "Профили пользователей. Создаёт профиль сам, получив событие о регистрации." },
+      { key: "restaurant", title: "restaurant", port: 8103, db: "PostgreSQL", bus: "none",
+        text: "Рестораны, меню и остатки порций. Принимает gRPC от order: резерв, подтверждение, возврат." },
+      { key: "order", title: "order", port: 8104, db: "PostgreSQL", bus: "both",
+        text: "Заказы. Ведёт сагу: резерв на кухне → оплата → курьер → доставка, с компенсациями при сбое." },
+      { key: "payment", title: "payment", port: 8105, db: "PostgreSQL", bus: "both",
+        text: "Списание и возврат денег (провайдер симулируется, больше 3000 MDL — отказ)." },
+      { key: "delivery", title: "delivery", port: 8107, db: "PostgreSQL", bus: "both",
+        text: "Курьеры и доставка. Назначает свободного курьера, симулирует «забрал» и «доставил»." },
+      { key: "notification", title: "notification", port: 8106, db: "MongoDB", bus: "sub",
+        text: "Уведомления пользователю. Слушает события заказа, оплаты и доставки." },
+    ];
+    const X0 = 20, STEP = 155, W = 130, SY = 182, SH = 64, DBY = 312;
+    const GW = { x: 670, y: 82 };
+
+    function el(name, attrs, parent, text) {
+      const node = document.createElementNS(SVG, name);
+      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+      if (text !== undefined) node.textContent = text;
+      parent.appendChild(node);
+      return node;
+    }
+
+    const restLines = document.getElementById("rest-lines");
+    const group = document.getElementById("services");
+    SERVICES.forEach((s, i) => {
+      const x = X0 + i * STEP, cx = x + W / 2;
+      el("path", { class: "rest", d: `M${GW.x} ${GW.y} C ${GW.x} ${SY - 40}, ${cx} ${SY - 60}, ${cx} ${SY - 4}`, "marker-end": "url(#arrow)" }, restLines);
+
+      const g = el("g", { class: "node" }, group);
+      el("rect", { x, y: SY, width: W, height: SH, rx: 14 }, g);
+      el("text", { x: cx, y: SY + 28, "text-anchor": "middle" }, g, s.title);
+      el("text", { class: "sub", x: cx, y: SY + 47, "text-anchor": "middle", id: `lat-${s.key}` }, g, `:${s.port}`);
+      el("circle", { class: "dot", cx: x + W - 14, cy: SY + 14, r: 6, id: `dot-${s.key}` }, g);
+
+      el("path", { class: "rest", d: `M${cx} ${SY + SH} V${DBY - 4}`, "marker-end": "url(#arrow)" }, group);
+      const d = el("g", { class: "db" }, group);
+      el("rect", { x: x + 8, y: DBY, width: W - 16, height: 40, rx: 10 }, d);
+      el("text", { x: cx, y: DBY + 25, "text-anchor": "middle" }, d, s.db);
+
+      if (s.bus !== "none") {
+        // arrow down = publishes to the bus, arrow up = receives from the bus
+        const attrs = { class: "event", d: `M${cx} ${DBY + 46} V 426` };
+        if (s.bus !== "sub") attrs["marker-end"] = "url(#arrow-e)";
+        if (s.bus !== "pub") attrs["marker-start"] = "url(#arrow-e)";
+        el("path", attrs, group);
+        el("text", { x: cx + 8, y: 392, style: "font:600 11px system-ui;fill:#b5643d" }, group,
+          s.bus === "pub" ? "публикует" : s.bus === "sub" ? "слушает" : "пишет и слушает");
+      }
+    });
+
+    // gRPC arrow between order (index 3) and restaurant (index 2)
+    // drawn as an arc under the two boxes so it is clearly visible
+    const fromX = X0 + 3 * STEP + 22, toX = X0 + 2 * STEP + W - 22, base = SY + SH;
+    const grpc = document.getElementById("grpc-path");
+    grpc.setAttribute("d", `M${fromX} ${base + 2} C ${fromX} ${base + 44}, ${toX} ${base + 44}, ${toX} ${base + 6}`);
+    grpc.setAttribute("marker-end", "url(#arrow-g)");
+    const grpcLabel = document.getElementById("grpc-label");
+    grpcLabel.setAttribute("x", (fromX + toX) / 2);
+    grpcLabel.setAttribute("y", base + 52);
+    grpcLabel.textContent = "gRPC: резерв порций";
+
+    // service cards
+    document.getElementById("service-cards").innerHTML = SERVICES.map(s => `
+      <article class="card">
+        <h3><svg width="12" height="12" aria-hidden="true"><circle class="dot" id="card-dot-${s.key}" cx="6" cy="6" r="6"/></svg>${s.title}-service</h3>
+        <p>${s.text}</p>
+        <p class="meta">${s.db} · порт <code>${s.port}</code> · <a href="http://localhost:${s.port}/docs" target="_blank" rel="noopener">Swagger</a></p>
+      </article>`).join("");
+
+    async function refreshStatus() {
+      const line = document.getElementById("status-line");
+      try {
+        const res = await fetch("/api/status", { cache: "no-store" });
+        const data = await res.json();
+        let up = 0;
+        for (const s of SERVICES) {
+          const info = data.services[s.key] || { status: "down" };
+          if (info.status === "up") up += 1;
+          for (const id of [`dot-${s.key}`, `card-dot-${s.key}`]) {
+            const dot = document.getElementById(id);
+            if (dot) dot.setAttribute("class", `dot ${info.status}`);
+          }
+          const lat = document.getElementById(`lat-${s.key}`);
+          if (lat) lat.textContent = info.latency_ms != null ? `:${s.port} · ${Math.round(info.latency_ms)} мс` : `:${s.port}`;
+        }
+        line.textContent = `Работает ${up} из ${SERVICES.length} сервисов · обновлено ${new Date().toLocaleTimeString("ru-RU")}`;
+      } catch {
+        line.textContent = "Gateway не отвечает — статус сервисов неизвестен.";
+      }
+    }
+    refreshStatus();
+    setInterval(refreshStatus, 5000);
+  </script>
+</body>
+</html>

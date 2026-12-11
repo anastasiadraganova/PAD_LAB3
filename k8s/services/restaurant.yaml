@@ -1,0 +1,13 @@
+# ClusterIP: stable virtual IP + DNS name `restaurant-service` (inside the namespace) in front of all restaurant-service pods.
+# Other services call http://restaurant-service:8000 - never localhost or a pod IP.
+apiVersion: v1
+kind: Service
+metadata:
+  name: restaurant-service
+  labels: {app: restaurant-service}
+spec:
+  type: ClusterIP
+  selector: {app: restaurant-service}
+  ports:
+    - {name: http, port: 8000, targetPort: http}
+    - {name: grpc, port: 50051, targetPort: grpc}

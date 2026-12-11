@@ -1,0 +1,19 @@
+# Allow-list for services/user-service/Dockerfile. BuildKit uses <Dockerfile>.dockerignore instead of the root
+# .dockerignore. Everything is excluded, then only what this image needs is let back in: the build
+# context is a few hundred KB, and a change in another service never invalidates this image's cache.
+*
+!libs/common/requirements.txt
+!libs/common/pyproject.toml
+!libs/common/common/
+!services/user-service/requirements.txt
+!services/user-service/app/
+!services/user-service/alembic.ini
+!services/user-service/migrations/
+
+# never send these, even inside allowed folders
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/*.egg-info
+**/.env
+**/*.pem

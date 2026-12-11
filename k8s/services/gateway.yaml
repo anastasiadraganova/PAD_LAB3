@@ -1,0 +1,13 @@
+# API Gateway: Swagger at http://localhost:30090/docs, API at /api/*.
+# NodePort: reachable from the host at http://localhost:30090 (Docker Desktop)
+# or via `minikube service -n foodhub gateway --url`.
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  labels: {app: gateway}
+spec:
+  type: NodePort
+  selector: {app: gateway}
+  ports:
+    - {name: http, port: 8000, targetPort: http, nodePort: 30090}

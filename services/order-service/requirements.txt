@@ -1,0 +1,4 @@
+asyncpg>=0.29
+# gRPC (order -> restaurant KitchenReservation), stubs live in libs/common/common/protos
+grpcio>=1.85.1
+protobuf>=7.36
